@@ -95,8 +95,8 @@ export default function SharedAnalysisPage() {
   };
 
   // Helper function to replace speaker names in text
-  const anonymizeNamesInText = (text: string, speakerMap: Map<string, string>) => {
-    if (!text) return text;
+  const anonymizeNamesInText = (text: any, speakerMap: Map<string, string>) => {
+    if (!text || typeof text !== 'string') return text;
     
     let anonymizedText = text;
     speakerMap.forEach((anonymousName, originalName) => {

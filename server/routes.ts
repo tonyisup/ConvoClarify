@@ -425,12 +425,32 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(404).json({ message: "Shared analysis not found or expired" });
       }
       
+      // Parse the conversation text to get messages for display
+      let messages = [];
+      try {
+        const parseResult = await parseConversation(sharedData.conversation.text, { 
+          model: sharedData.conversation.aiModel || "gpt-4o-mini" 
+        });
+        messages = parseResult.messages;
+      } catch (parseError) {
+        console.error("Failed to parse conversation for shared view:", parseError);
+        // Fallback: create simple messages from raw text
+        messages = sharedData.conversation.text.split('\n').filter(line => line.trim()).map((line, index) => ({
+          speaker: `Speaker ${String.fromCharCode(65 + (index % 4))}`,
+          content: line.trim(),
+          timestamp: null
+        }));
+      }
+      
       // Increment view count
       await storage.incrementShareViewCount(shareToken);
       
       res.json({
         conversation: sharedData.conversation,
-        analysis: sharedData.analysis,
+        analysis: {
+          ...sharedData.analysis,
+          messages: messages  // Include parsed messages for display
+        },
         shareInfo: {
           viewCount: sharedData.share.viewCount + 1,
           createdAt: sharedData.share.createdAt,

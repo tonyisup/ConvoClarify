@@ -58,6 +58,58 @@ export default function SharedAnalysisPage() {
 
   const { conversation, analysis, shareInfo } = sharedData;
 
+  // Create anonymous speaker mapping for privacy
+  const createAnonymousSpeakers = (messages: any[]) => {
+    const uniqueSpeakers = Array.from(new Set(messages?.map(msg => msg.speaker) || []));
+    const speakerMap = new Map();
+    
+    uniqueSpeakers.forEach((speaker, index) => {
+      speakerMap.set(speaker, `Speaker ${String.fromCharCode(65 + index)}`); // Speaker A, B, C, etc.
+    });
+    
+    return speakerMap;
+  };
+
+  // Anonymize the analysis data
+  const anonymizeSpeakers = (analysisData: any) => {
+    if (!analysisData.messages || !Array.isArray(analysisData.messages)) {
+      return analysisData;
+    }
+    
+    const speakerMap = createAnonymousSpeakers(analysisData.messages);
+    
+    return {
+      ...analysisData,
+      messages: analysisData.messages.map((msg: any) => ({
+        ...msg,
+        speaker: speakerMap.get(msg.speaker) || msg.speaker
+      })),
+      // Also anonymize speakers in issues if they reference specific speakers
+      issues: analysisData.issues?.map((issue: any) => ({
+        ...issue,
+        description: anonymizeNamesInText(issue.description, speakerMap),
+        suggestion: anonymizeNamesInText(issue.suggestion, speakerMap)
+      })) || [],
+      summary: anonymizeNamesInText(analysisData.summary, speakerMap)
+    };
+  };
+
+  // Helper function to replace speaker names in text
+  const anonymizeNamesInText = (text: string, speakerMap: Map<string, string>) => {
+    if (!text) return text;
+    
+    let anonymizedText = text;
+    speakerMap.forEach((anonymousName, originalName) => {
+      // Replace speaker names in quotes and mentions
+      anonymizedText = anonymizedText.replace(new RegExp(`"${originalName}"`, 'g'), `"${anonymousName}"`);
+      anonymizedText = anonymizedText.replace(new RegExp(`\\b${originalName}\\b`, 'g'), anonymousName);
+    });
+    
+    return anonymizedText;
+  };
+
+  const anonymizedAnalysis = anonymizeSpeakers(analysis);
+
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
       {/* Header */}
@@ -114,9 +166,9 @@ export default function SharedAnalysisPage() {
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <AnalysisResults 
           analysis={{
-            ...analysis,
+            ...anonymizedAnalysis,
             conversationId: conversation.id,
-            messages: analysis.messages || [],
+            messages: anonymizedAnalysis.messages || [],
           }} 
         />
         

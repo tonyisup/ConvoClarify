@@ -441,16 +441,57 @@ export async function registerRoutes(app: Express): Promise<Server> {
           timestamp: null
         }));
       }
+
+      // Create anonymous speaker mapping for privacy
+      const uniqueSpeakers = Array.from(new Set(messages.map(msg => msg.speaker)));
+      const speakerMap = new Map();
+      uniqueSpeakers.forEach((speaker, index) => {
+        speakerMap.set(speaker, `Speaker ${String.fromCharCode(65 + index)}`); // Speaker A, B, C, etc.
+      });
+
+      // Anonymize messages
+      const anonymizedMessages = messages.map(msg => ({
+        ...msg,
+        speaker: speakerMap.get(msg.speaker) || msg.speaker
+      }));
+
+      // Helper function to anonymize text
+      const anonymizeText = (text: any): any => {
+        if (!text || typeof text !== 'string') return text;
+        
+        let anonymizedText = text;
+        speakerMap.forEach((anonymousName, originalName) => {
+          anonymizedText = anonymizedText.replace(new RegExp(`"${originalName}"`, 'g'), `"${anonymousName}"`);
+          anonymizedText = anonymizedText.replace(new RegExp(`\\b${originalName}\\b`, 'g'), anonymousName);
+        });
+        
+        return anonymizedText;
+      };
+
+      // Anonymize analysis data
+      const anonymizedAnalysis = {
+        ...sharedData.analysis,
+        messages: anonymizedMessages,
+        speakers: Array.from(speakerMap.values()),
+        issues: sharedData.analysis.issues?.map((issue: any) => ({
+          ...issue,
+          description: anonymizeText(issue.description),
+          suggestion: anonymizeText(issue.suggestion)
+        })) || [],
+        summary: typeof sharedData.analysis.summary === 'object' ? {
+          ...sharedData.analysis.summary,
+          insights: anonymizeText(sharedData.analysis.summary.insights),
+          recommendations: anonymizeText(sharedData.analysis.summary.recommendations),
+          overallAssessment: anonymizeText(sharedData.analysis.summary.overallAssessment)
+        } : anonymizeText(sharedData.analysis.summary)
+      };
       
       // Increment view count
       await storage.incrementShareViewCount(shareToken);
       
       res.json({
         conversation: sharedData.conversation,
-        analysis: {
-          ...sharedData.analysis,
-          messages: messages  // Include parsed messages for display
-        },
+        analysis: anonymizedAnalysis,
         shareInfo: {
           viewCount: sharedData.share.viewCount + 1,
           createdAt: sharedData.share.createdAt,

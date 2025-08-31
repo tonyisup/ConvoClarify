@@ -449,24 +449,35 @@ export async function registerRoutes(app: Express): Promise<Server> {
         speakerMap.set(speaker, `Speaker ${String.fromCharCode(65 + index)}`); // Speaker A, B, C, etc.
       });
 
-      // Anonymize messages
-      const anonymizedMessages = messages.map(msg => ({
-        ...msg,
-        speaker: speakerMap.get(msg.speaker) || msg.speaker
-      }));
-
-      // Helper function to anonymize text
+      // Helper function to anonymize text thoroughly
       const anonymizeText = (text: any): any => {
         if (!text || typeof text !== 'string') return text;
         
         let anonymizedText = text;
         speakerMap.forEach((anonymousName, originalName) => {
-          anonymizedText = anonymizedText.replace(new RegExp(`"${originalName}"`, 'g'), `"${anonymousName}"`);
-          anonymizedText = anonymizedText.replace(new RegExp(`\\b${originalName}\\b`, 'g'), anonymousName);
+          // Escape special regex characters in the original name
+          const escapedName = originalName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          
+          // Replace speaker names in various formats
+          anonymizedText = anonymizedText.replace(new RegExp(`"${escapedName}"`, 'gi'), `"${anonymousName}"`);
+          anonymizedText = anonymizedText.replace(new RegExp(`'${escapedName}'`, 'gi'), `'${anonymousName}'`);
+          anonymizedText = anonymizedText.replace(new RegExp(`\\b${escapedName}\\b`, 'gi'), anonymousName);
+          anonymizedText = anonymizedText.replace(new RegExp(`${escapedName}:`, 'gi'), `${anonymousName}:`);
+          anonymizedText = anonymizedText.replace(new RegExp(`${escapedName}\\s+says?`, 'gi'), `${anonymousName} says`);
+          anonymizedText = anonymizedText.replace(new RegExp(`${escapedName}\\s+responds?`, 'gi'), `${anonymousName} responds`);
+          anonymizedText = anonymizedText.replace(new RegExp(`${escapedName}\\s+asks?`, 'gi'), `${anonymousName} asks`);
+          anonymizedText = anonymizedText.replace(new RegExp(`${escapedName}\\s+mentions?`, 'gi'), `${anonymousName} mentions`);
         });
         
         return anonymizedText;
       };
+
+      // Anonymize messages (both speaker names and content)
+      const anonymizedMessages = messages.map(msg => ({
+        ...msg,
+        speaker: speakerMap.get(msg.speaker) || msg.speaker,
+        content: anonymizeText(msg.content)
+      }));
 
       // Anonymize analysis data
       const anonymizedAnalysis = {

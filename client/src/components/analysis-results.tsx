@@ -16,6 +16,7 @@ interface AnalysisResultsProps {
 export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
   const [expandedIssues, setExpandedIssues] = useState<string[]>([]);
   const [isSharing, setIsSharing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
   const { toast } = useToast();
 
   const handleFeedbackSubmit = async (feedback: {
@@ -78,6 +79,44 @@ export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
       });
     } finally {
       setIsSharing(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const response = await fetch(`/api/conversations/${analysis.conversationId}/export`, {
+        credentials: 'include'
+      });
+      
+      if (!response.ok) {
+        throw new Error('Failed to generate PDF');
+      }
+      
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.style.display = 'none';
+      a.href = url;
+      a.download = `conversation-analysis-${analysis.conversationId.slice(0, 8)}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+      
+      toast({
+        title: "PDF exported!",
+        description: "Your analysis report has been downloaded.",
+      });
+    } catch (error) {
+      console.error("Failed to export PDF:", error);
+      toast({
+        title: "Error",
+        description: "Failed to export PDF report. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -171,9 +210,16 @@ export default function AnalysisResults({ analysis }: AnalysisResultsProps) {
                 )}
                 {isSharing ? "Creating Link..." : "Share"}
               </Button>
-              <Button variant="ghost" size="sm" className="text-sm text-primary hover:text-blue-700 font-medium">
-                <Download className="w-4 h-4 mr-1" />
-                Export Report
+              <Button 
+                variant="ghost" 
+                size="sm" 
+                className="text-sm text-primary hover:text-blue-700 font-medium"
+                onClick={handleExport}
+                disabled={isExporting}
+                data-testid="button-export-pdf"
+              >
+                <Download className={`w-4 h-4 mr-1 ${isExporting ? 'animate-spin' : ''}`} />
+                {isExporting ? "Generating PDF..." : "Export Report"}
               </Button>
             </div>
           </div>

@@ -6,6 +6,7 @@ import { analyzeConversation, extractTextFromImage, parseConversation } from "./
 import { setupAuth, isAuthenticated } from "./replitAuth";
 import Stripe from "stripe";
 import { randomBytes } from "crypto";
+import puppeteer from "puppeteer";
 
 // Development authentication bypass
 const devAuthBypass = (req: any, res: any, next: any) => {
@@ -516,6 +517,212 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
     }
   });
+
+  // Export analysis as PDF
+  app.get("/api/conversations/:id/export", authMiddleware, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const conversationId = req.params.id;
+      
+      // Verify user owns the conversation
+      const conversation = await storage.getConversation(conversationId);
+      if (!conversation || conversation.userId !== userId) {
+        return res.status(404).json({ message: "Conversation not found" });
+      }
+      
+      // Get analysis
+      const analysis = await storage.getAnalysisByConversationId(conversationId);
+      if (!analysis) {
+        return res.status(404).json({ message: "Analysis not found" });
+      }
+
+      // Parse messages for display
+      let messages = [];
+      try {
+        const parseResult = await parseConversation(conversation.text, { 
+          model: conversation.aiModel || "gpt-4o-mini" 
+        });
+        messages = parseResult.messages;
+      } catch (parseError) {
+        console.error("Failed to parse conversation for PDF:", parseError);
+        messages = [];
+      }
+
+      // Generate PDF
+      const browser = await puppeteer.launch({
+        headless: true,
+        args: ['--no-sandbox', '--disable-setuid-sandbox']
+      });
+
+      const page = await browser.newPage();
+      
+      // Create HTML content for PDF
+      const htmlContent = generatePDFHTML({
+        conversation,
+        analysis: { ...analysis, messages },
+        createdAt: new Date().toISOString()
+      });
+      
+      await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+      
+      const pdf = await page.pdf({
+        format: 'A4',
+        printBackground: true,
+        margin: { top: '1cm', right: '1cm', bottom: '1cm', left: '1cm' }
+      });
+      
+      await browser.close();
+      
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="conversation-analysis-${conversationId.slice(0, 8)}.pdf"`);
+      res.send(pdf);
+      
+    } catch (error) {
+      console.error("Failed to generate PDF:", error);
+      res.status(500).json({ 
+        message: "Failed to generate PDF report", 
+        error: error instanceof Error ? error.message : "Unknown error" 
+      });
+    }
+  });
+
+  // Helper function to generate PDF HTML
+  function generatePDFHTML(data: { conversation: any, analysis: any, createdAt: string }) {
+    const { conversation, analysis, createdAt } = data;
+    
+    const criticalIssues = analysis.issues?.filter((issue: any) => issue.severity === 'critical').length || 0;
+    const moderateIssues = analysis.issues?.filter((issue: any) => issue.severity === 'moderate').length || 0;
+    const minorIssues = analysis.issues?.filter((issue: any) => issue.severity === 'minor').length || 0;
+    
+    return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>Conversation Analysis Report</title>
+      <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 0; padding: 20px; }
+        .header { text-align: center; border-bottom: 2px solid #e5e5e5; padding-bottom: 20px; margin-bottom: 30px; }
+        .title { font-size: 24px; font-weight: bold; color: #1f2937; margin-bottom: 10px; }
+        .subtitle { color: #6b7280; font-size: 14px; }
+        .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-bottom: 30px; }
+        .summary-card { text-align: center; padding: 15px; border-radius: 8px; border: 1px solid #e5e5e5; }
+        .summary-card.critical { background: #fef2f2; border-color: #fecaca; }
+        .summary-card.moderate { background: #fffbeb; border-color: #fed7aa; }
+        .summary-card.minor { background: #eff6ff; border-color: #bfdbfe; }
+        .summary-card.score { background: #f0fdf4; border-color: #bbf7d0; }
+        .summary-number { font-size: 28px; font-weight: bold; margin-bottom: 5px; }
+        .summary-label { font-size: 12px; color: #6b7280; }
+        .critical .summary-number { color: #dc2626; }
+        .moderate .summary-number { color: #d97706; }
+        .minor .summary-number { color: #2563eb; }
+        .score .summary-number { color: #16a34a; }
+        .section { margin-bottom: 30px; }
+        .section-title { font-size: 18px; font-weight: bold; margin-bottom: 15px; color: #1f2937; }
+        .message { margin-bottom: 15px; padding: 10px; border-left: 4px solid #e5e5e5; }
+        .speaker { font-weight: bold; color: #2563eb; margin-bottom: 5px; }
+        .content { color: #374151; line-height: 1.5; }
+        .issue { margin-bottom: 20px; padding: 15px; border: 1px solid #e5e5e5; border-radius: 8px; }
+        .issue-header { display: flex; align-items: center; margin-bottom: 10px; }
+        .issue-icon { width: 20px; height: 20px; margin-right: 10px; border-radius: 50%; display: inline-block; }
+        .issue-icon.critical { background: #dc2626; }
+        .issue-icon.moderate { background: #d97706; }
+        .issue-icon.minor { background: #2563eb; }
+        .issue-title { font-weight: bold; color: #1f2937; }
+        .issue-severity { font-size: 12px; padding: 2px 8px; border-radius: 12px; margin-left: 10px; }
+        .issue-severity.critical { background: #fecaca; color: #991b1b; }
+        .issue-severity.moderate { background: #fed7aa; color: #92400e; }
+        .issue-severity.minor { background: #bfdbfe; color: #1e40af; }
+        .issue-description { color: #4b5563; margin-bottom: 10px; line-height: 1.5; }
+        .issue-suggestion { color: #059669; background: #f0fdfa; padding: 10px; border-radius: 6px; line-height: 1.5; }
+        .footer { text-align: center; margin-top: 40px; padding-top: 20px; border-top: 1px solid #e5e5e5; color: #6b7280; font-size: 12px; }
+      </style>
+    </head>
+    <body>
+      <div class="header">
+        <div class="title">Conversation Analysis Report</div>
+        <div class="subtitle">Generated on ${new Date(createdAt).toLocaleDateString()} at ${new Date(createdAt).toLocaleTimeString()}</div>
+      </div>
+
+      <div class="summary-grid">
+        <div class="summary-card critical">
+          <div class="summary-number">${criticalIssues}</div>
+          <div class="summary-label">Critical Issues</div>
+        </div>
+        <div class="summary-card moderate">
+          <div class="summary-number">${moderateIssues}</div>
+          <div class="summary-label">Moderate Issues</div>
+        </div>
+        <div class="summary-card minor">
+          <div class="summary-number">${minorIssues}</div>
+          <div class="summary-label">Minor Issues</div>
+        </div>
+        <div class="summary-card score">
+          <div class="summary-number">${analysis.clarityScore || 0}%</div>
+          <div class="summary-label">Clarity Score</div>
+        </div>
+      </div>
+
+      ${analysis.messages && analysis.messages.length > 0 ? `
+      <div class="section">
+        <div class="section-title">Analyzed Conversation</div>
+        ${analysis.messages.map((msg: any) => `
+          <div class="message">
+            <div class="speaker">${msg.speaker}</div>
+            <div class="content">${msg.content}</div>
+          </div>
+        `).join('')}
+      </div>
+      ` : ''}
+
+      ${analysis.issues && analysis.issues.length > 0 ? `
+      <div class="section">
+        <div class="section-title">Identified Issues</div>
+        ${analysis.issues.map((issue: any, index: number) => `
+          <div class="issue">
+            <div class="issue-header">
+              <span class="issue-icon ${issue.severity}"></span>
+              <span class="issue-title">${getCategoryLabel(issue.type)}</span>
+              <span class="issue-severity ${issue.severity}">${issue.severity.toUpperCase()}</span>
+            </div>
+            <div class="issue-description">${issue.description || ''}</div>
+            ${issue.suggestion ? `<div class="issue-suggestion"><strong>Suggestion:</strong> ${issue.suggestion}</div>` : ''}
+          </div>
+        `).join('')}
+      </div>
+      ` : ''}
+
+      ${analysis.summary ? `
+      <div class="section">
+        <div class="section-title">Analysis Summary</div>
+        <div style="color: #374151; line-height: 1.6;">
+          ${typeof analysis.summary === 'object' ? 
+            `<div><strong>Insights:</strong> ${analysis.summary.insights || ''}</div>
+             <div style="margin-top: 15px;"><strong>Recommendations:</strong> ${analysis.summary.recommendations || ''}</div>
+             <div style="margin-top: 15px;"><strong>Overall Assessment:</strong> ${analysis.summary.overallAssessment || ''}</div>` :
+            analysis.summary
+          }
+        </div>
+      </div>
+      ` : ''}
+
+      <div class="footer">
+        Generated by ConversationClarify • conversationclarify.com
+      </div>
+    </body>
+    </html>
+    `;
+
+    function getCategoryLabel(type: string) {
+      switch (type) {
+        case "assumption_gap": return "Assumption Gap";
+        case "ambiguous_language": return "Ambiguous Language";
+        case "tone_mismatch": return "Tone Mismatch";
+        case "implicit_meaning": return "Implicit Meaning";
+        default: return "Other";
+      }
+    }
+  }
 
   // Subscription and billing routes
   

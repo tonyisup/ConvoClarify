@@ -42,7 +42,7 @@ export interface AnalysisResult {
   clarityScore: number;
 }
 
-function buildPrompt(conversationText: string, options: AnalysisOptions): string {
+export function buildPrompt(conversationText: string, options: AnalysisOptions): string {
   const { reasoningLevel, language, analysisDepth } = options;
   
   const basePrompt = `Analyze the following conversation to identify potential miscommunications, ambiguous language, and communication issues.`;
